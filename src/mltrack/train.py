@@ -22,6 +22,9 @@ from mltrack.data import FEATURES, fingerprint, split
 warnings.filterwarnings("ignore")
 logging.getLogger("mlflow").setLevel(logging.ERROR)
 SRC = Path(__file__).resolve().parent
+# MLflow 3 stores sklearn models with skops, which refuses types it can't vouch for. We trained these models
+# ourselves, so trust exactly the one type gradient boosting needs, nothing broader.
+TRUSTED = ["sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"]
 
 
 def code_version() -> str:
@@ -58,6 +61,7 @@ def fit_and_log(df: pd.DataFrame, quarter: str, kind: str, params: dict, feature
     info = None
     if register_as:
         info = mlflow.sklearn.log_model(model, name="model", registered_model_name=register_as,
+                                        skops_trusted_types=TRUSTED,
                                         signature=infer_signature(valid[features], p), input_example=valid[features].head(3))
     return {"run_id": mlflow.active_run().info.run_id, **metrics, "model_uri": info.model_uri if info else None}
 
