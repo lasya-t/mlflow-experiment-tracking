@@ -14,4 +14,6 @@ examples/*.jsonl
 tidy.csv
 flat/
 dim_date.csv
+mlruns/
+mlartifacts/
 *.db
