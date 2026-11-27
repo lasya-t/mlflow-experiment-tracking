@@ -21,7 +21,7 @@ def score(model_uri: str, df: pd.DataFrame) -> dict:
 
 
 def promote(name: str, candidate_version: str, holdout: pd.DataFrame, min_gain: float = 0.005,
-            max_segment_drop: float = 0.01) -> dict:
+            max_segment_drop: float = 0.01, override_reason: str | None = None) -> dict:
     """Compare the candidate and the current champion on the same fresh holdout. Promote only if overall AUC
     improves by `min_gain` and no segment loses more than `max_segment_drop`; otherwise it stays challenger."""
     client = mlflow.MlflowClient()
@@ -35,12 +35,23 @@ def promote(name: str, candidate_version: str, holdout: pd.DataFrame, min_gain: 
     gain = cand["auc"] - champ["auc"]
     drops = {k: round(champ[k] - cand[k], 4) for k in champ if k.startswith("auc_") and champ[k] - cand[k] > max_segment_drop}
     ok = gain >= min_gain and not drops
+    if not ok and override_reason:
+        # a person accepted the trade-off; record who-why on the version so the decision is auditable
+        client.set_model_version_tag(name, candidate_version, "promotion.override", override_reason)
+        client.set_model_version_tag(name, candidate_version, "promotion.gate_said",
+                                     "segment regression " + str(drops) if drops else f"gain {gain:.4f}")
+    ok = ok or bool(override_reason)
     if ok:
         client.set_registered_model_alias(name, "previous", champ_v)
         client.set_registered_model_alias(name, "champion", candidate_version)
+        try:
+            if client.get_model_version_by_alias(name, "challenger").version == str(candidate_version):
+                client.delete_registered_model_alias(name, "challenger")  # it isn't challenging any more
+        except mlflow.exceptions.MlflowException:
+            pass
     else:
         client.set_registered_model_alias(name, "challenger", candidate_version)
-    reason = "promoted" if ok else ("segment regression " + str(drops) if drops else f"gain {gain:.4f} < {min_gain}")
+    reason = ("promoted by override" if override_reason and (gain < min_gain or drops) else "promoted") if ok else ("segment regression " + str(drops) if drops else f"gain {gain:.4f} < {min_gain}")
     return {"decision": reason, "champion_version": champ_v, "candidate_version": candidate_version,
             "champion": {k: round(v, 4) for k, v in champ.items()}, "candidate": {k: round(v, 4) for k, v in cand.items()}}
 
